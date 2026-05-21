@@ -1,0 +1,76 @@
+// ============================================================
+// CompactGuard CG-002 — VULNERABLE EXAMPLE
+// ============================================================
+// This contract demonstrates the WRONG way to handle freshly
+// minted shielded coins. It calls sendShielded() on a coin
+// that was just created in the same transaction.
+//
+// A fresh coin (ShieldedCoinInfo) does NOT have a Merkle tree
+// index (mtIndex). Only committed coins (QualifiedShieldedCoinInfo)
+// have one. Calling sendShielded() on a fresh coin will fail
+// because the standard library requires the mtIndex to locate
+// the coin in the ledger's Merkle tree.
+//
+// The correct fix: use sendImmediateShielded() for coins
+// created within the same transaction.
+// ============================================================
+
+pragma language_version >= 0.23;
+
+import CompactStandardLibrary;
+
+export ledger mintCount: Counter;
+export ledger domainSep: Bytes<32>;
+
+constructor() {
+  domainSep = "CG002_VULN_aaaaaaaaaaaaaaaa";
+}
+
+// Witness: provides a unique nonce seed from the off-chain DApp
+witness localNonceSeed(): Bytes<32>;
+
+// ============================================================
+// BUG: mintAndSend — uses sendShielded on a FRESH coin
+// ============================================================
+// This circuit mints a new shielded token and immediately
+// tries to send it using sendShielded(). This WILL FAIL
+// because the freshly minted coin has no Merkle tree index.
+//
+// CompactGuard detector CG-002 should flag this pattern:
+//   mintShieldedToken() → sendShielded()
+//   (fresh ShieldedCoinInfo passed where QualifiedShieldedCoinInfo
+//    is required)
+// ============================================================
+export circuit mintAndSendBroken(
+  amount: Uint<64>,
+  recipient: ZswapCoinPublicKey
+): [] {
+  // Step 1: derive a nonce deterministically
+  const seed = localNonceSeed();
+  const nonce = evolveNonce(seed);
+
+  // Step 2: mint a fresh shielded coin to this contract
+  const freshCoin = mintShieldedToken(
+    domainSep,
+    disclose(amount),
+    nonce,
+    right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+  );
+
+  // Step 3: BUG — sendShielded expects QualifiedShieldedCoinInfo
+  // but freshCoin is ShieldedCoinInfo (no mtIndex).
+  // This will cause a compilation error or runtime failure.
+  //
+  // The compiler catches this as a type mismatch:
+  //   Expected: QualifiedShieldedCoinInfo
+  //   Got:      ShieldedCoinInfo
+  //
+  // If a developer bypasses this by fabricating a fake mtIndex,
+  // the proof will fail because the Merkle tree lookup will not
+  // find the coin (it hasn't been committed yet).
+
+  // UNCOMMENT TO SEE THE ERROR:
+  // sendShielded(freshCoin, left<ZswapCoinPublicKey, ContractAddress>(recipient), amount_as_128);
+
+  mintCount.increment(1);
+}

@@ -1,0 +1,31 @@
+{
+  "name": "compactguard-cg002",
+  "version": "0.1.0",
+  "description": "CompactGuard CG-002 — Fresh coin as committed coin detector for Midnight Compact smart contracts",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "detect": "tsx src/run-detector.ts",
+    "compact:vulnerable": "compact compile src/vulnerable-fresh-coin.compact ./src/managed/vulnerable",
+    "compact:fixed": "compact compile src/fixed-fresh-coin.compact ./src/managed/fixed"
+  },
+  "keywords": [
+    "midnight",
+    "compact",
+    "security",
+    "audit",
+    "zk-snark",
+    "shielded-token",
+    "compactguard"
+  ],
+  "author": "CompactGuard — by the AikenGuard team",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^3.0.0"
+  }
+}

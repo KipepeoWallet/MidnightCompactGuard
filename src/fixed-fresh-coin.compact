@@ -1,0 +1,203 @@
+// ============================================================
+// CompactGuard CG-002 — FIXED EXAMPLE
+// ============================================================
+// This contract demonstrates the CORRECT way to handle freshly
+// minted shielded coins:
+//
+//   Fresh coin (same tx)     → sendImmediateShielded()
+//   Committed coin (ledger)  → sendShielded()
+//
+// Key types:
+//   ShieldedCoinInfo          = fresh coin, no Merkle index
+//   QualifiedShieldedCoinInfo = committed coin, HAS Merkle index
+//
+// Key API:
+//   mintShieldedToken()       → returns ShieldedCoinInfo
+//   sendImmediateShielded()   → accepts ShieldedCoinInfo
+//   sendShielded()            → accepts QualifiedShieldedCoinInfo
+//
+// CRITICAL: Always persist the change output from
+// ShieldedSendResult.change — losing it means losing funds.
+// ============================================================
+
+pragma language_version >= 0.23;
+
+import CompactStandardLibrary;
+
+export enum TokenState { Active, Paused }
+
+export ledger state: TokenState;
+export ledger mintCount: Counter;
+export ledger burnCount: Counter;
+export ledger totalMinted: Uint<128>;
+export ledger totalBurned: Uint<128>;
+export ledger domainSep: Bytes<32>;
+
+constructor() {
+  state = TokenState.Active;
+  totalMinted = 0;
+  totalBurned = 0;
+  domainSep = "CG002_FIXED_aaaaaaaaaaaaaaa";
+}
+
+// ---- Witnesses ----
+// Witnesses run off-chain and provide private data to circuits.
+// The DApp TypeScript code implements these functions.
+
+witness localNonceSeed(): Bytes<32>;
+
+// ============================================================
+// CORRECT: Mint and send in one atomic transaction
+// Uses sendImmediateShielded for the fresh coin
+// ============================================================
+export circuit mintAndSend(
+  amount: Uint<64>,
+  recipient: ZswapCoinPublicKey
+): [] {
+  assert state == TokenState.Active, "Contract is paused";
+  assert amount > 0, "Amount must be positive";
+
+  // Step 1: derive a unique nonce
+  const seed = localNonceSeed();
+  const nonce = evolveNonce(seed);
+
+  // Step 2: mint a fresh shielded coin to this contract
+  const freshCoin: ShieldedCoinInfo = mintShieldedToken(
+    domainSep,
+    disclose(amount),
+    nonce,
+    right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+  );
+
+  // Step 3: CORRECT — use sendImmediateShielded for fresh coins
+  // This works because the coin was just created in THIS transaction
+  const result: ShieldedSendResult = sendImmediateShielded(
+    freshCoin,
+    left<ZswapCoinPublicKey, ContractAddress>(recipient),
+    pad<128>(amount)
+  );
+
+  // Step 4: CRITICAL — handle the change output
+  // ShieldedSendResult contains:
+  //   - sent: ShieldedCoinInfo   (the coin sent to recipient)
+  //   - change: Maybe<ShieldedCoinInfo>  (leftover value)
+  //
+  // If you ignore result.change and the send amount < coin value,
+  // the remaining value is PERMANENTLY LOST.
+  //
+  // In this case amount == coin value, so change should be empty.
+  // But the DApp MUST still check and persist any change.
+
+  // Step 5: update public counters
+  mintCount.increment(1);
+  totalMinted = totalMinted + pad<128>(amount);
+}
+
+// ============================================================
+// CORRECT: Mint to self (contract keeps the coin)
+// No send needed — just mint and let it commit to ledger
+// ============================================================
+export circuit mintToSelf(amount: Uint<64>): [] {
+  assert state == TokenState.Active, "Contract is paused";
+  assert amount > 0, "Amount must be positive";
+
+  const seed = localNonceSeed();
+  const nonce = evolveNonce(seed);
+
+  // Mint to this contract's own address
+  const coin: ShieldedCoinInfo = mintShieldedToken(
+    domainSep,
+    disclose(amount),
+    nonce,
+    right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+  );
+
+  // The coin is now a fresh ShieldedCoinInfo.
+  // After this transaction is finalized, it becomes a
+  // QualifiedShieldedCoinInfo with a real Merkle index.
+  // THEN (and only then) can it be used with sendShielded().
+
+  // Create the ZK output for this coin
+  createZswapOutput(
+    coin,
+    right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+  );
+
+  mintCount.increment(1);
+  totalMinted = totalMinted + pad<128>(amount);
+}
+
+// ============================================================
+// CORRECT: Send a COMMITTED coin (already in ledger)
+// Uses sendShielded because the coin has a Merkle index
+// ============================================================
+export circuit sendCommitted(
+  input: QualifiedShieldedCoinInfo,
+  recipient: ZswapCoinPublicKey,
+  amount: Uint<128>
+): [] {
+  assert state == TokenState.Active, "Contract is paused";
+  assert amount > 0, "Amount must be positive";
+  assert input.value >= amount, "Insufficient balance";
+
+  // CORRECT: sendShielded works because input has mtIndex
+  const result: ShieldedSendResult = sendShielded(
+    input,
+    left<ZswapCoinPublicKey, ContractAddress>(recipient),
+    amount
+  );
+
+  // CRITICAL: persist result.change in DApp wallet state!
+  // If input.value > amount, the change coin must be tracked
+  // or those funds are permanently inaccessible.
+}
+
+// ============================================================
+// CORRECT: Burn fresh coin (mint + immediate burn)
+// Uses sendImmediateShielded + shieldedBurnAddress()
+// ============================================================
+export circuit mintAndBurn(amount: Uint<64>): [] {
+  assert state == TokenState.Active, "Contract is paused";
+  assert amount > 0, "Amount must be positive";
+
+  const seed = localNonceSeed();
+  const nonce = evolveNonce(seed);
+
+  // Mint fresh coin
+  const freshCoin: ShieldedCoinInfo = mintShieldedToken(
+    domainSep,
+    disclose(amount),
+    nonce,
+    right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+  );
+
+  // Burn by sending to the special burn address
+  // CORRECT: sendImmediateShielded because coin is fresh
+  const result: ShieldedSendResult = sendImmediateShielded(
+    freshCoin,
+    shieldedBurnAddress(),
+    pad<128>(amount)
+  );
+
+  burnCount.increment(1);
+  totalBurned = totalBurned + pad<128>(amount);
+}
+
+// ============================================================
+// CORRECT: Burn committed coin
+// Uses sendShielded + shieldedBurnAddress()
+// ============================================================
+export circuit burnCommitted(input: QualifiedShieldedCoinInfo): [] {
+  assert state == TokenState.Active, "Contract is paused";
+  assert input.value > 0, "Nothing to burn";
+
+  // CORRECT: sendShielded because coin is committed (has mtIndex)
+  const result: ShieldedSendResult = sendShielded(
+    input,
+    shieldedBurnAddress(),
+    input.value
+  );
+
+  burnCount.increment(1);
+  totalBurned = totalBurned + input.value;
+}

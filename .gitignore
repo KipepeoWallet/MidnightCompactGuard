@@ -141,3 +141,9 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+echo "" >> .gitignore
+echo "# Compact compiler output" >> .gitignore
+echo "src/managed/" >> .gitignore
+echo "contracts/managed/" >> .gitignore
+echo "keys/" >> .gitignore
+echo "zkir/" >> .gitignore
