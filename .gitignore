@@ -146,4 +146,4 @@ echo "# Compact compiler output" >> .gitignore
 echo "src/managed/" >> .gitignore
 echo "contracts/managed/" >> .gitignore
 echo "keys/" >> .gitignore
-echo "zkir/" >> .gitignore
+echo "zkir/" >> .gitignore*.DS_Store
